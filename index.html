@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <style>
+      body { font-family: 'Segoe UI', sans-serif; background-color: #f4f6f8; padding: 20px; margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+      .container { display: flex; flex-direction: row; width: 950px; background: white; border-radius: 12px; box-shadow: 0 5px 20px rgba(0,0,0,0.15); overflow: hidden; }
+      .left-panel { flex: 1.8; background-color: #1e1e1e; padding: 20px; display: flex; flex-direction: column; border-right: 1px solid #333; }
+      .log-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #444; padding-bottom: 10px; margin-bottom: 10px; }
+      h3.log-title { color: #fff; margin: 0; font-size: 16px; }
+      #timerDisplay { font-family: 'Consolas', 'Courier New', monospace; font-size: 20px; font-weight: bold; color: #00ff00; background: #333; padding: 2px 8px; border-radius: 4px; }
+      #logWindow { flex-grow: 1; color: #00ff00; font-family: 'Consolas', 'Courier New', monospace; font-size: 13px; line-height: 1.5; overflow-y: auto; height: 400px; }
+      .right-panel { flex: 1; padding: 30px; display: flex; flex-direction: column; justify-content: center; }
+      h2 { color: #333; margin-top: 0; font-size: 22px; margin-bottom: 20px; }
+      label { font-weight: 600; color: #555; display: block; margin-top: 15px; }
+      input { width: 100%; padding: 12px; margin-top: 5px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; }
+      button { width: 100%; padding: 14px; margin-top: 15px; border: none; border-radius: 6px; cursor: pointer; font-size: 16px; font-weight: bold; transition: 0.2s; }
+      #startBtn { background-color: #4285F4; color: white; }
+      #startBtn:hover { background-color: #3367d6; }
+      #startBtn:disabled { background-color: #a0c3ff; cursor: not-allowed; }
+      #stopBtn { background-color: #fbbc04; color: black; display: none; }
+      #stopBtn:hover { background-color: #f9ab00; }
+      .clear-btn { background-color: white; color: #ea4335; border: 1px solid #ea4335; margin-top: 10px; }
+      .clear-btn:hover { background-color: #fce8e6; }
+      #statusDot { height: 10px; width: 10px; background-color: #bbb; border-radius: 50%; display: inline-block; margin-right: 5px; }
+      .status-active { background-color: #00ff00 !important; box-shadow: 0 0 5px #00ff00; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="left-panel">
+        <div class="log-header">
+          <h3 class="log-title"><span id="statusDot"></span>Live Log</h3>
+          <div id="timerDisplay">00:00</div>
+        </div>
+        <div id="logWindow">Waiting to start...</div>
+      </div>
+      <div class="right-panel">
+        <h2>📂 Smart Folder Copier</h2>
+        <label>Source Link:</label>
+        <input type="text" id="sourceId" placeholder="Paste full Source link here...">
+        <label>Destination Link:</label>
+        <input type="text" id="destId" placeholder="Paste full Destination link here...">
+        <button id="startBtn" onclick="userClickedStart()">START COPYING</button>
+        <button id="stopBtn" onclick="userClickedStop()">⏸ FORCE STOP</button>
+        <button class="clear-btn" onclick="clearMem()">Reset / Start New Job</button>
+      </div>
+    </div>
+    <script>
+      var isActive = false;      
+      var isProcessing = false;  
+      var pollInterval;
+      var timerInterval;
+      var startTime = null;
+      var currentSessionId = ""; // Stores the unique ID for this run
+
+      // SUPERVISOR
+      setInterval(function() {
+        if (isActive && !isProcessing) {
+           console.log("Supervisor: Restarting job...");
+           runBatch();
+        }
+      }, 3000); 
+
+      function userClickedStart() {
+        var logWin = document.getElementById("logWindow");
+        logWin.innerHTML = "🚀 Initializing New Session...<br>";
+        
+        isActive = true; 
+        document.getElementById("statusDot").classList.add("status-active");
+        
+        // GENERATE NEW SESSION ID (This makes it a "Brand New Start")
+        currentSessionId = Date.now().toString();
+        
+        toggleButtons(true);
+        startTimer(true); 
+
+        google.script.run.withSuccessHandler(function() {
+           updateStatus("✅ Session Started: " + currentSessionId);
+        }).resetLog();
+      }
+
+      function userClickedStop() {
+        isActive = false; 
+        document.getElementById("statusDot").classList.remove("status-active");
+        toggleButtons(false);
+        stopTimer();
+        updateStatus("🛑 Sending Stop Signal...");
+        google.script.run.stopJobNow();
+      }
+
+      function runBatch() {
+        isProcessing = true; 
+        if (pollInterval) clearInterval(pollInterval);
+        pollInterval = setInterval(fetchLog, 2000);
+
+        // We pass 'currentSessionId' to the backend
+        google.script.run
+          .withSuccessHandler(function(response) {
+            isProcessing = false; 
+            clearInterval(pollInterval);
+            fetchLog(); 
+
+            if (response === "TIMEOUT") {
+               updateStatus("⚠️ Batch finished. Continuing (Fast Resume)...");
+            } else if (response === "DONE") {
+               isActive = false; stopTimer(); toggleButtons(false);
+               updateStatus("✅ <b>JOB COMPLETELY FINISHED!</b>");
+               document.getElementById("statusDot").classList.remove("status-active");
+            } else if (response === "STOPPED") {
+               isActive = false; stopTimer(); toggleButtons(false);
+               updateStatus("🛑 <b>Server Stopped Successfully.</b>");
+            } else {
+               isActive = false; toggleButtons(false);
+               updateStatus("❌ Error: " + response);
+            }
+          })
+          .withFailureHandler(function(err) {
+             isProcessing = false; 
+             updateStatus("⚠️ Network glitch. Retrying...");
+             clearInterval(pollInterval);
+          })
+          .startCopyJob(document.getElementById("sourceId").value, document.getElementById("destId").value, currentSessionId);
+      }
+
+      function toggleButtons(running) {
+        document.getElementById("startBtn").style.display = running ? "none" : "block";
+        document.getElementById("stopBtn").style.display = running ? "block" : "none";
+      }
+
+      function updateStatus(msg) {
+         var logWin = document.getElementById("logWindow");
+         logWin.innerHTML = "<b>" + msg + "</b><br><hr>" + logWin.innerHTML;
+      }
+
+      function fetchLog() {
+        google.script.run.withSuccessHandler(function(logContent) {
+          if(logContent) document.getElementById("logWindow").innerHTML = logContent;
+        }).getLog();
+      }
+
+      function startTimer(reset) {
+        var display = document.getElementById("timerDisplay");
+        if (reset || startTime === null) startTime = Date.now();
+        if (timerInterval) clearInterval(timerInterval);
+        timerInterval = setInterval(function() {
+          var diff = Date.now() - startTime;
+          var hours = Math.floor(diff / 3600000);
+          var minutes = Math.floor((diff % 3600000) / 60000);
+          var seconds = Math.floor((diff % 60000) / 1000);
+          display.innerText = (hours > 0 ? (hours < 10 ? "0" : "") + hours + ":" : "") +
+            (minutes < 10 ? "0" : "") + minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
+        }, 1000);
+      }
+      function stopTimer() { clearInterval(timerInterval); }
+
+      function clearMem() {
+        if(confirm("Reset everything?")) {
+          google.script.run.withSuccessHandler(function() {
+             document.getElementById("logWindow").innerHTML = "Memory Cleared.";
+             document.getElementById("timerDisplay").innerText = "00:00";
+             isActive = false; startTime = null;
+          }).clearMemory();
+        }
+      }
+    </script>
+  </body>
+</html>
