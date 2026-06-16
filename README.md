@@ -2,7 +2,7 @@
 
 A standalone, web-based Google Apps Script tool that allows you to copy massive Google Drive folders without running into Google's 6-minute execution limits. It features a modern UI, live visual logging, and an intelligent batching system.
 
-![UI Screenshot](https://via.placeholder.com/800x400.png?text=Smart+Folder+Copier+UI) ## ✨ Features
+✨ Features
 * **Bypasses 6-Minute Timeout:** Automatically stops and resumes batch jobs using a smart client-server loop.
 * **Live Visual Logs:** See exactly which files are being copied, verified, or skipped in real-time.
 * **Memory / Resume Function:** Remembers completed folders. If the script crashes or you close the tab, you can restart it, and it will skip already copied files.
